@@ -408,7 +408,10 @@ def cdp_poll(port, js, expect, timeout=40, interval=1.0):
     end = time.time() + timeout
     last = ""
     while time.time() < end:
-        out, _ = cdp_eval(js, port)
+        try:
+            out, _ = cdp_eval(js, port)
+        except Exception:
+            out = ""  # 单次 evaluate 超时视为页面未就绪，继续轮询
         last = out
         if out in expect:
             return out, True
@@ -472,7 +475,7 @@ def workbuddy_claimed_today():
 def do_workbuddy(force):
     key = "workbuddy"
     exe = r"D:\workbuddy\WorkBuddy.exe"
-    img = "WorkBuddy.exe"
+    img = "WorkBuddy-app.exe"  # 实际进程名是 WorkBuddy-app.exe，根目录 WorkBuddy.exe 只是启动器
     port = 9222
     st = load_state()
     if not force and st.get(key) == today():
@@ -491,9 +494,20 @@ def do_workbuddy(force):
         if not was_running:
             log("[WorkBuddy] 启动（--remote-debugging-port）...")
             launch(exe, ["--remote-debugging-port=" + str(port)])
-        if not wait_port(port, 150):
-            log("[WorkBuddy] CDP 端口未就绪")
-            return "failed"
+            if not wait_port(port, 150):
+                log("[WorkBuddy] CDP 端口未就绪")
+                return "failed"
+        elif not wait_port(port, 10):
+            # 已在运行但未开 CDP 端口（手动/自启动），单实例会忽略后续启动的调试参数，
+            # 必须杀掉后带端口重启才能控制。
+            log("[WorkBuddy] 已运行但 CDP 端口未开启，重启以启用调试端口")
+            kill_proc(img)
+            time.sleep(2)
+            launch(exe, ["--remote-debugging-port=" + str(port)])
+            was_running = False
+            if not wait_port(port, 150):
+                log("[WorkBuddy] CDP 端口未就绪")
+                return "failed"
 
         claim_js = (
             "(()=>{const hits=[];(function walk(r){let els;try{els=r.querySelectorAll('*')}catch(e){return}"
@@ -947,6 +961,10 @@ PLATFORMS = {
     "qoder": do_qoder,
 }
 
+# 已停用的平台：Qoder CN 每日签到已对免费用户关闭（hasClaimableCampaign 恒为 false），
+# 启动客户端也领不到福利，默认不再跑；仍可用 --only qoder 手动调试。
+DISABLED_PLATFORMS = {"qoder"}
+
 
 def main():
     ap = argparse.ArgumentParser(description="四平台每日自动签到")
@@ -954,7 +972,7 @@ def main():
     ap.add_argument("--force", action="store_true", help="忽略今日已完成状态强制重跑")
     args = ap.parse_args()
 
-    names = [args.only] if args.only else list(PLATFORMS)
+    names = [args.only] if args.only else [p for p in PLATFORMS if p not in DISABLED_PLATFORMS]
     log("=" * 60)
     if not args.force and run_succeeded_today():
         log("今日已完整签到成功（状态/日志均有记录），不再重复运行")

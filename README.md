@@ -7,7 +7,9 @@
 | 商汤小浣熊（SenseRaccoon） | 打开客户端即自动签到 | `D:\raccoon\raccoon-ai\商汤小浣熊.exe` |
 | WorkBuddy | CDP 驱动点击「立即领取」 | `D:\workbuddy\WorkBuddy.exe`（`--remote-debugging-port=9222`） |
 | TRAE CN | CDP 驱动点击「签到」 | `C:\Users\14976\AppData\Local\Programs\Trae CN\Trae CN.exe`（`--remote-debugging-port=9223`） |
-| Qoder CN | 前台化 + 像素定位点击「领取」 | 自动解析最新 `D:\Qoder\Qoder CN\.qoder-versions\<版本>\Qoder CN.exe` |
+| Qoder CN | ~~前台化 + 像素定位点击「领取」~~ 已停用（免费用户无签到福利） | 自动解析最新 `D:\Qoder\Qoder CN\.qoder-versions\<版本>\Qoder CN.exe` |
+
+> **Qoder CN 已停用**：每日签到活动仅面向 Pro 试用/个人订阅用户开放，免费用户 `hasClaimableCampaign` 恒为 `false`，领不到福利；脚本默认不再启动它（见 `DISABLED_PLATFORMS`），如需手动调试可用 `--only qoder`。
 
 ## 目录结构
 
@@ -103,6 +105,7 @@ Unregister-ScheduledTask -TaskName "QiandaoAutoCheckin" -Confirm:$false
 - **Qoder 领取按钮定位**：权益中心弹窗内有两个黑色按钮——「领取」（上）与「查看详情」（下），脚本取「最上方」的深色连通域，即领取按钮。
 - **Qoder 渲染校验**（`window_rendered`）：点击前先用 `PrintWindow` 抓一帧确认窗口已渲染出内容（被其他窗口遮挡或冷启动未绘制完成时几乎全黑），未渲染则重新前台化并等待重试，避免坐标点击落到别的窗口上。
 - **TRAE 账号入口**：通过 CDP 在页面上查找 `BUTTON.accountTrigger-*`（底部账号按钮，类名带哈希后缀，用前缀匹配），点击后菜单内的「签到」按钮为 `BUTTON.accountCheckinButton-*`，文本「签到」/「已签到」区分未签与已签。
+- **WorkBuddy 进程识别**：实际进程名为 `WorkBuddy-app.exe`（根目录 `WorkBuddy.exe` 只是 .NET 启动器）；若已运行但未开 CDP 端口，脚本会杀掉后带 `--remote-debugging-port=9222` 重启（单实例会忽略二次启动的调试参数）。
 
 ## 常见问题
 
