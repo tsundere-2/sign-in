@@ -595,19 +595,25 @@ def do_trae(force):
             "return el?'FOUND':'NO_USER'})()"
         )
         open_user_js = (
-            "(()=>{let trig=null,checkin=null;(function walk(r){let els;try{els=r.querySelectorAll('*')}catch(e){return}"
+            "(()=>{let trig=null,open=null;(function walk(r){let els;try{els=r.querySelectorAll('*')}catch(e){return}"
             "for(const e of els){if(e.shadowRoot)walk(e.shadowRoot);"
             "const c=(e.className||'').toString();"
             "if(!trig&&e.tagName==='BUTTON'&&c.includes('accountTrigger'))trig=e;"
-            "if(!checkin&&e.tagName==='BUTTON'&&c.includes('accountCheckinButton'))checkin=e}})(document);"
-            "if(checkin)return 'ALREADY_OPEN';if(!trig)return 'NO_USER';trig.click();return 'CLICKED_USER'})()"
+            "if(!open&&e.tagName==='BUTTON'&&(e.textContent||'').trim()==='每日签到')open=e}})(document);"
+            "if(open)return 'ALREADY_OPEN';if(!trig)return 'NO_USER';trig.click();return 'CLICKED_USER'})()"
+        )
+        open_checkin_js = (
+            "(()=>{let btn=null;(function walk(r){let els;try{els=r.querySelectorAll('*')}catch(e){return}"
+            "for(const e of els){if(e.shadowRoot)walk(e.shadowRoot);"
+            "if(!btn&&e.tagName==='BUTTON'&&(e.textContent||'').trim()==='每日签到')btn=e}})(document);"
+            "if(!btn)return 'NO_DAILY';btn.click();return 'OPENED'})()"
         )
         claim_js = (
             "(()=>{let btn=null;(function walk(r){let els;try{els=r.querySelectorAll('*')}catch(e){return}"
             "for(const e of els){if(e.shadowRoot)walk(e.shadowRoot);"
-            "if(!btn&&e.tagName==='BUTTON'&&((e.className||'').toString().includes('accountCheckinButton')))btn=e}})(document);"
+            "if(!btn&&e.tagName==='BUTTON'){const t=(e.textContent||'').trim();if(t==='签到'||t==='已领取')btn=e}}})(document);"
             "if(!btn)return 'NO_BUTTON';const t=(btn.textContent||'').trim();"
-            "if(t.includes('已签'))return 'ALREADY';btn.click();return 'CLICKED'})()"
+            "if(t==='已领取')return 'ALREADY';btn.click();return 'CLICKED'})()"
         )
 
         # 1) 等界面加载出账号入口
@@ -621,20 +627,26 @@ def do_trae(force):
             log(f"[TRAE CN] 打开账号菜单失败: {out}")
             return "failed"
         time.sleep(1.5)
-        # 3) 菜单内找「签到」（未签）或「已签到」（已签）
+        # 3) 点击菜单内「每日签到」打开签到横幅
+        out, _ = cdp_eval(open_checkin_js, port)
+        if out != "OPENED":
+            log(f"[TRAE CN] 打开每日签到失败: {out}")
+            return "failed"
+        time.sleep(2)
+        # 4) 横幅内找「签到」（未签）或「已领取」（已签）
         out, hit = cdp_poll(port, claim_js, {"CLICKED", "ALREADY"}, timeout=20)
         if out == "ALREADY":
-            log("[TRAE CN] 已签到，跳过")
+            log("[TRAE CN] 已领取，跳过")
             st[key] = today()
             save_state(st)
             return "already"
         if not hit:
-            log(f"[TRAE CN] 菜单内未找到签到按钮: {out}")
+            log(f"[TRAE CN] 签到横幅内未找到按钮: {out}")
             return "failed"
-        # 4) 已点击「签到」，确认变为「已签到」
+        # 5) 已点击「签到」，确认变为「已领取」
         out3, hit3 = cdp_poll(port, claim_js, {"ALREADY"}, timeout=12)
         if not hit3:
-            log(f"[TRAE CN] 签到后未确认到「已签到」: {out3}")
+            log(f"[TRAE CN] 签到后未确认到「已领取」: {out3}")
             return "failed"
         log("[TRAE CN] 签到成功")
         st[key] = today()
