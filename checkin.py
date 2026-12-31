@@ -24,6 +24,7 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 LOGDIR = os.path.join(BASE, "logs")
 STATE = os.path.join(BASE, "state.json")
 CDP_MJS = os.path.join(BASE, "cdp.mjs")
+SLIDE_MJS = os.path.join(BASE, "slide.mjs")
 os.makedirs(LOGDIR, exist_ok=True)
 
 # ---------------------------------------------------------------- 日志 / 状态
@@ -422,9 +423,12 @@ def cdp_poll(port, js, expect, timeout=40, interval=1.0):
 # ---------------------------------------------------------------- 各平台流程
 
 def do_raccoon(force):
+    """小浣熊每日积分：首页侧边栏「今日积分待领取」卡片上直接点「领取积分」。
+    领取会弹出阿里云滑块验证码（请按住滑块拖动到最右边），用 slide.mjs 模拟拖动通过。"""
     key = "raccoon"
     exe = r"D:\raccoon\raccoon-ai\商汤小浣熊.exe"
     img = "商汤小浣熊.exe"
+    port = 9224
     st = load_state()
     if not force and st.get(key) == today():
         log("[小浣熊] 今日已完成，跳过")
@@ -433,23 +437,98 @@ def do_raccoon(force):
         log(f"[小浣熊] 未找到 {exe}")
         return "failed"
     was_running = proc_running(img)
-    log("[小浣熊] 启动客户端（打开即自动签到）...")
     try:
-        launch(exe)
+        if not was_running:
+            log("[小浣熊] 启动（--remote-debugging-port）...")
+            launch(exe, ["--remote-debugging-port=" + str(port)])
+            if not wait_port(port, 150):
+                log("[小浣熊] CDP 端口未就绪")
+                return "failed"
+        elif not wait_port(port, 10):
+            # 已在运行但未开 CDP 端口（手动/自启动），单实例会忽略后续 launch 的调试参数，
+            # 必须杀掉后带端口重启才能控制。
+            log("[小浣熊] 已运行但 CDP 端口未开启，重启以启用调试端口")
+            kill_proc(img)
+            time.sleep(2)
+            launch(exe, ["--remote-debugging-port=" + str(port)])
+            was_running = False
+            if not wait_port(port, 150):
+                log("[小浣熊] CDP 端口未就绪")
+                return "failed"
+
+        claim_js = (
+            "(()=>{const b=[...document.querySelectorAll('button')]"
+            ".find(x=>(x.textContent||'').trim()==='领取积分');"
+            "if(!b)return 'NO_BTN';b.click();return 'CLICKED'})()"
+        )
+        slider_js = (
+            "(()=>{return document.getElementById('aliyunCaptcha-sliding-slider')?'HAS':'NO'})()"
+        )
+        done_js = (
+            "(()=>{const t=document.body.innerText||'';"
+            "if(t.includes('积分已到账'))return 'DONE';"
+            "const b=[...document.querySelectorAll('button')]"
+            ".find(x=>(x.textContent||'').includes('每日积分已领取'));"
+            "if(b&&b.disabled)return 'ALREADY';return 'PENDING'})()"
+        )
+        open_credit_js = (
+            "(()=>{const b=document.querySelector('button[aria-label^=\"可用积分\"]');"
+            "if(!b)return 'NO_CREDIT';b.click();return 'OPENED'})()"
+        )
+        credit_btn_js = (
+            "(()=>{const b=[...document.querySelectorAll('button')]"
+            ".find(x=>(x.textContent||'').includes('每日积分'));"
+            "if(!b)return 'NO_BTN';const t=(b.textContent||'').trim();"
+            "if(b.disabled||t.includes('已领取'))return 'ALREADY';"
+            "b.click();return 'CLICKED_CLAIM'})()"
+        )
+
+        # 1) 等首页加载出「领取积分」按钮并点击（未领取时首页侧边栏有此卡片）
+        out, hit = cdp_poll(port, claim_js, {"CLICKED"}, timeout=60)
+        if not hit:
+            # 首页无「领取积分」：多半已领取。进积分中心确认「每日积分」按钮状态。
+            out2, _ = cdp_eval(open_credit_js, port)
+            if out2 == "OPENED":
+                time.sleep(1)
+                out3, _ = cdp_eval(credit_btn_js, port)
+                if out3 == "ALREADY":
+                    log("[小浣熊] 每日积分已领取，跳过")
+                    st[key] = today()
+                    save_state(st)
+                    return "already"
+                if out3 != "CLICKED_CLAIM":
+                    log(f"[小浣熊] 无法确认领取状态: {out3}")
+                    return "failed"
+            else:
+                log(f"[小浣熊] 未找到领取入口: {out2}")
+                return "failed"
+
+        # 2) 等阿里云滑块验证码出现
+        out, hit = cdp_poll(port, slider_js, {"HAS"}, timeout=15)
+        if hit:
+            # 3) 拖动滑块通过验证
+            log("[小浣熊] 拖动滑块验证码...")
+            r = subprocess.run(["node", SLIDE_MJS, str(port)],
+                               capture_output=True, text=True, timeout=30, cwd=BASE)
+            if r.returncode != 0:
+                log(f"[小浣熊] 滑块拖动失败: {r.stdout.strip()} {r.stderr.strip()}")
+                return "failed"
+        # 4) 确认到账：出现「积分已到账」或按钮翻转为「每日积分已领取」
+        out, hit = cdp_poll(port, done_js, {"DONE", "ALREADY"}, timeout=30)
+        if not hit:
+            log(f"[小浣熊] 领取后未确认到账: {out}")
+            return "failed"
+        log("[小浣熊] 每日积分领取成功")
+        st[key] = today()
+        save_state(st)
+        return "claimed"
     except Exception as e:
-        log(f"[小浣熊] 启动失败: {e}")
+        log(f"[小浣熊] 异常: {e!r}")
         return "failed"
-    if not wait_process(img, 30):
-        log("[小浣熊] 30 秒内未检测到进程，可能启动即退出")
-        return "failed"
-    time.sleep(15)  # 等客户端完全打开并完成自动签到
-    if not was_running:
-        kill_proc(img)
-        time.sleep(1)
-    st[key] = today()
-    save_state(st)
-    log("[小浣熊] 完成")
-    return "claimed"
+    finally:
+        if not was_running:
+            kill_proc(img)
+            time.sleep(1)
 
 
 def workbuddy_claimed_today():

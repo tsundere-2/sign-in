@@ -4,7 +4,7 @@
 
 | 平台 | 签到方式 | 入口 |
 |------|----------|------|
-| 商汤小浣熊（SenseRaccoon） | 打开客户端即自动签到 | `D:\raccoon\raccoon-ai\商汤小浣熊.exe` |
+| 商汤小浣熊（SenseRaccoon） | CDP 点击「领取积分」+ 拖动滑块验证 | `D:\raccoon\raccoon-ai\商汤小浣熊.exe`（`--remote-debugging-port=9224`） |
 | WorkBuddy | CDP 驱动点击「立即领取」 | `D:\workbuddy\WorkBuddy.exe`（`--remote-debugging-port=9222`） |
 | TRAE CN | CDP 驱动点击「签到」 | `C:\Users\14976\AppData\Local\Programs\Trae CN\Trae CN.exe`（`--remote-debugging-port=9223`） |
 | Qoder CN | ~~前台化 + 像素定位点击「领取」~~ 已停用（免费用户无签到福利） | 自动解析最新 `D:\Qoder\Qoder CN\.qoder-versions\<版本>\Qoder CN.exe` |
@@ -16,7 +16,8 @@
 ```
 sign in/
 ├── checkin.py          # 主入口，四平台签到逻辑
-├── cdp.mjs             # CDP 辅助（node 原生 WebSocket），供 WorkBuddy / TRAE 使用
+├── cdp.mjs             # CDP 辅助（node 原生 WebSocket），供 WorkBuddy / TRAE / 小浣熊 使用
+├── slide.mjs           # 阿里云滑块验证码拖动（CDP Input.dispatchMouseEvent），供小浣熊使用
 ├── install_task.ps1    # 注册/清理 Windows 计划任务（需管理员）
 ├── probe.py            # 调试探针工具（正常签到不依赖）
 ├── resolve_lnk.ps1     # 解析 .lnk 快捷方式路径（调试用）
@@ -48,7 +49,7 @@ git push
 
 - Windows 10/11
 - Python 3.12（[python.org 下载](https://www.python.org/downloads/)）
-- Node.js（供 `cdp.mjs` 使用，用于 WorkBuddy / TRAE 的 CDP 控制）
+- Node.js（供 `cdp.mjs` 使用，用于 WorkBuddy / TRAE / 小浣熊 的 CDP 控制）
 - 四个客户端已安装（路径见上表）
 
 ## 手动运行
@@ -106,6 +107,7 @@ Unregister-ScheduledTask -TaskName "QiandaoAutoCheckin" -Confirm:$false
 - **Qoder 渲染校验**（`window_rendered`）：点击前先用 `PrintWindow` 抓一帧确认窗口已渲染出内容（被其他窗口遮挡或冷启动未绘制完成时几乎全黑），未渲染则重新前台化并等待重试，避免坐标点击落到别的窗口上。
 - **TRAE 账号入口**：通过 CDP 查找 `BUTTON.accountTrigger-*`（底部账号按钮，类名带哈希后缀，用前缀匹配）打开账号菜单；再点击菜单内文本为「每日签到」的菜单项，弹出签到横幅；横幅主按钮文本「签到」（未签）/「已领取」（已签），点击后以翻转为「已领取」确认成功。
 - **WorkBuddy 进程识别**：实际进程名为 `WorkBuddy-app.exe`（根目录 `WorkBuddy.exe` 只是 .NET 启动器）；若已运行但未开 CDP 端口，脚本会杀掉后带 `--remote-debugging-port=9222` 重启（单实例会忽略二次启动的调试参数）。
+- **小浣熊每日积分**：首页侧边栏「今日积分待领取」卡片上直接点「领取积分」，会弹出阿里云滑块验证码（提示「请按住滑块，拖动到最右边」），由 `slide.mjs` 通过 CDP `Input.dispatchMouseEvent` 模拟人类轨迹（先加速后减速 + 轻微纵向抖动）拖动通过；以出现「积分已到账」或按钮翻转为「每日积分已领取」（disabled）确认成功。首页无「领取积分」按钮时进积分中心确认，已领取则直接跳过。
 
 ## 常见问题
 
