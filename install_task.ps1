@@ -19,15 +19,14 @@ Write-Host "Cleaned old tasks: QiandaoDaemon / QiandaoCatchup (if any)"
 if (-not (Test-Path $Py)) { throw "pythonw.exe not found: $Py" }
 if (-not (Test-Path $Script)) { throw "checkin.py not found: $Script" }
 
-# Daily 10:05 (after Qoder's 10:00 claim window opens). Start boundary = tomorrow,
-# so registering does not fire the task immediately.
+# Daily 10:05. Start boundary = tomorrow, so registering does not fire the task immediately.
 $start = (Get-Date).Date.AddDays(1).AddHours(10).AddMinutes(5).ToString("yyyy-MM-ddTHH:mm:ss")
 
 $xml = @"
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Daily auto check-in: TRAE CN / WorkBuddy / SenseRaccoon / Qoder CN (windowless via pythonw)</Description>
+    <Description>Daily auto check-in: TRAE CN / WorkBuddy / SenseRaccoon (windowless via pythonw)</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>

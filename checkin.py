@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""每日全自动签到统一入口：TRAE CN / WorkBuddy / 商汤小浣熊 / Qoder CN。
+"""每日全自动签到统一入口：TRAE CN / WorkBuddy / 商汤小浣熊。
 
 用 pythonw.exe 运行即可完全隐形（无控制台窗口）：
     pythonw.exe "D:\\qiandao\\sign in\\checkin.py"
@@ -9,8 +9,6 @@
     python "D:\\qiandao\\sign in\\checkin.py" --force
 """
 import argparse
-import ctypes
-import ctypes.wintypes as wt
 import datetime as dt
 import json
 import os
@@ -63,14 +61,14 @@ def today():
     return dt.date.today().strftime("%Y-%m-%d")
 
 
-SUCCESS_KEYS = ("raccoon=", "workbuddy=", "trae=", "qoder=")
+SUCCESS_KEYS = ("raccoon=", "workbuddy=", "trae=")
 
 
 def run_succeeded_today():
-    """今天是否已经完整地成功运行过一次（四平台全完成，无失败、无 skip）。
+    """今天是否已经完整地成功运行过一次（三平台全完成，无失败、无 skip）。
 
     以 state.json 的 last_success 为主；若状态文件缺失，回退解析当日日志里
-    「本次完成：… 失败 0」且四个平台全部出现在结果中的记录。
+    「本次完成：… 失败 0」且三个平台全部出现在结果中的记录。
     """
     st = load_state()
     if st.get("last_success") == today():
@@ -93,52 +91,6 @@ def run_succeeded_today():
     except Exception:
         pass
     return False
-
-
-# ---------------------------------------------------------------- Win32 基础
-
-user32 = ctypes.windll.user32
-gdi32 = ctypes.windll.gdi32
-kernel32 = ctypes.windll.kernel32
-
-SRCCOPY = 0x00CC0020
-DIB_RGB_COLORS = 0
-SW_RESTORE = 9
-SW_SHOW = 5
-HWND_TOPMOST = -1
-HWND_NOTOPMOST = -2
-SWP_NOMOVE = 0x0002
-SWP_NOSIZE = 0x0001
-
-kernel32.GetCurrentThreadId.restype = wt.DWORD
-user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int,
-                                ctypes.c_int, ctypes.c_int, ctypes.c_uint]
-user32.SetWindowPos.restype = wt.BOOL
-user32.SetForegroundWindow.argtypes = [wt.HWND]
-user32.SetForegroundWindow.restype = wt.BOOL
-user32.BringWindowToTop.argtypes = [wt.HWND]
-user32.BringWindowToTop.restype = wt.BOOL
-
-try:
-    user32.SetProcessDpiAwareness(2)  # PROCESS_PER_MONITOR_DPI_AWARE
-except Exception:
-    try:
-        user32.SetProcessDPIAware()
-    except Exception:
-        pass
-
-
-class RECT(ctypes.Structure):
-    _fields_ = [("left", wt.LONG), ("top", wt.LONG), ("right", wt.LONG), ("bottom", wt.LONG)]
-
-
-class BITMAPINFOHEADER(ctypes.Structure):
-    _fields_ = [
-        ("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG),
-        ("biPlanes", wt.WORD), ("biBitCount", wt.WORD), ("biCompression", wt.DWORD),
-        ("biSizeImage", wt.DWORD), ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG),
-        ("biClrUsed", wt.DWORD), ("biClrImportant", wt.DWORD),
-    ]
 
 
 def list_processes():
@@ -174,18 +126,9 @@ def kill_proc(image):
         log(f"[kill] taskkill {image} 异常: {e}")
 
 
-def launch(exe, args=None, cwd=None):
+def launch(exe, args=None, cwd=None, env=None):
     cmd = [exe] + (args or [])
-    return subprocess.Popen(cmd, cwd=cwd or os.path.dirname(exe))
-
-
-def wait_process(substr, timeout=60, interval=1.0):
-    end = time.time() + timeout
-    while time.time() < end:
-        if proc_running(substr):
-            return True
-        time.sleep(interval)
-    return False
+    return subprocess.Popen(cmd, cwd=cwd or os.path.dirname(exe), env=env)
 
 
 def wait_port(port, timeout=60, interval=1.0):
@@ -235,165 +178,6 @@ def wait_network(timeout=180, interval=5):
             return True
     log(f"等待 {timeout}s 后仍无可用网络")
     return False
-
-
-# ---------------------------------------------------------------- 窗口 / 点击
-
-def find_main_window(proc_substr, min_w=800, min_h=600):
-    """按进程名找最大主窗口（含隐藏到托盘、不可见但尺寸正常者），返回 (hwnd, rect) 或 None。"""
-    pmap = list_processes()
-    best = None
-    best_area = 0
-    EnumWindowsProc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
-
-    def cb(hwnd, lparam):
-        nonlocal best, best_area
-        pid = wt.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        name = pmap.get(int(pid.value), "")
-        if proc_substr.lower() not in name.lower():
-            return True
-        rect = RECT()
-        user32.GetWindowRect(hwnd, ctypes.byref(rect))
-        w = rect.right - rect.left
-        h = rect.bottom - rect.top
-        if w < min_w or h < min_h:
-            return True
-        # 跳过屏幕外的占位/辅助窗口（坐标 -32000 之类）
-        if rect.left <= -30000 and rect.top <= -30000:
-            return True
-        area = w * h
-        if area > best_area:
-            best_area = area
-            best = (int(hwnd), rect)
-        return True
-
-    user32.EnumWindows(EnumWindowsProc(cb), 0)
-    return best
-
-
-def force_foreground(hwnd):
-    """可靠地把窗口带到前台：恢复 + 临时置顶 + AttachThreadInput 绕过前台锁。"""
-    if user32.IsIconic(hwnd):
-        user32.ShowWindow(hwnd, SW_RESTORE)
-    if not user32.IsWindowVisible(hwnd):
-        user32.ShowWindow(hwnd, SW_SHOW)
-    # 临时置顶再取消，绕开 SetForegroundWindow 的前台锁定
-    user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE)
-    time.sleep(0.05)
-    user32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE)
-    fg = user32.GetForegroundWindow()
-    cur = kernel32.GetCurrentThreadId()
-    fg_tid = user32.GetWindowThreadProcessId(fg, None)
-    attached = bool(fg_tid) and fg_tid != cur
-    if attached:
-        user32.AttachThreadInput(cur, fg_tid, True)
-    try:
-        user32.SetForegroundWindow(hwnd)
-        user32.BringWindowToTop(hwnd)
-    finally:
-        if attached:
-            user32.AttachThreadInput(cur, fg_tid, False)
-    time.sleep(0.3)
-
-
-def restore(hwnd):
-    force_foreground(hwnd)
-    time.sleep(0.4)
-
-
-def click_abs(x, y):
-    user32.SetCursorPos(int(x), int(y))
-    time.sleep(0.1)
-    user32.mouse_event(0x0002, 0, 0, 0, 0)  # LEFTDOWN
-    user32.mouse_event(0x0004, 0, 0, 0, 0)  # LEFTUP
-
-
-def click_ratio(hwnd, rx, ry):
-    rect = RECT()
-    user32.GetWindowRect(hwnd, ctypes.byref(rect))
-    w = rect.right - rect.left
-    h = rect.bottom - rect.top
-    click_abs(rect.left + int(w * rx), rect.top + int(h * ry))
-
-
-def capture_window(hwnd):
-    """PrintWindow 抓取窗口内容（即使被遮挡），返回 (w, h, BGRA bytes)。"""
-    if user32.IsIconic(hwnd):
-        user32.ShowWindow(hwnd, SW_RESTORE)
-        time.sleep(0.6)
-    rect = RECT()
-    user32.GetWindowRect(hwnd, ctypes.byref(rect))
-    w = rect.right - rect.left
-    h = rect.bottom - rect.top
-    hdc_win = user32.GetWindowDC(hwnd)
-    hdc_mem = gdi32.CreateCompatibleDC(hdc_win)
-    hbmp = gdi32.CreateCompatibleBitmap(hdc_win, w, h)
-    gdi32.SelectObject(hdc_mem, hbmp)
-    user32.PrintWindow(hwnd, hdc_mem, 0x00000002)  # PW_RENDERFULLCONTENT
-    bmi = BITMAPINFOHEADER()
-    bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-    bmi.biWidth = w
-    bmi.biHeight = -h
-    bmi.biPlanes = 1
-    bmi.biBitCount = 32
-    bmi.biCompression = 0
-    buf = (ctypes.c_ubyte * (w * h * 4))()
-    gdi32.GetDIBits(hdc_mem, hbmp, 0, h, buf, ctypes.byref(bmi), DIB_RGB_COLORS)
-    gdi32.DeleteObject(hbmp)
-    gdi32.DeleteDC(hdc_mem)
-    user32.ReleaseDC(hwnd, hdc_win)
-    return w, h, buf
-
-
-def window_rendered(hwnd, min_ratio=0.12):
-    """判断窗口是否已渲染出内容：被遮挡/未绘制时 PrintWindow 抓到的几乎全黑。"""
-    try:
-        w, h, buf = capture_window(hwnd)
-        lit = 0
-        total = 0
-        for i in range(0, w * h * 4, 128):  # 每 32 像素采样一次
-            if buf[i] or buf[i + 1] or buf[i + 2]:
-                lit += 1
-            total += 1
-        return total > 0 and (lit / total) >= min_ratio
-    except Exception:
-        return False
-
-
-def find_black_blob_center(crop_w, crop_h, buf, dark=70, min_area=300):
-    """在裁剪缓冲里按从上到下顺序找第一个足够大的深色连通域。
-    领取按钮位于「查看详情」上方，取最上方者即领取按钮。返回 (cx, cy, minx, miny, maxx, maxy) 或 None。"""
-    seen = bytearray(crop_w * crop_h)
-    stack = []
-    for y in range(crop_h):
-        row = y * crop_w
-        for x in range(crop_w):
-            if seen[row + x]:
-                continue
-            i = (row + x) * 4
-            if buf[i + 2] < dark and buf[i + 1] < dark and buf[i] < dark:
-                stack.append((x, y))
-                seen[row + x] = 1
-                area = 0
-                minx = maxx = x
-                miny = maxy = y
-                while stack:
-                    cx, cy = stack.pop()
-                    area += 1
-                    minx = min(minx, cx); maxx = max(maxx, cx)
-                    miny = min(miny, cy); maxy = max(maxy, cy)
-                    for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
-                        if 0 <= nx < crop_w and 0 <= ny < crop_h:
-                            p = ny * crop_w + nx
-                            if not seen[p]:
-                                seen[p] = 1
-                                q = p * 4
-                                if buf[q + 2] < dark and buf[q + 1] < dark and buf[q] < dark:
-                                    stack.append((nx, ny))
-                if area >= min_area:
-                    return ((minx + maxx) // 2, (miny + maxy) // 2, minx, miny, maxx, maxy)
-    return None
 
 
 # ---------------------------------------------------------------- CDP（node 原生 WebSocket）
@@ -568,21 +352,28 @@ def do_workbuddy(force):
     if not os.path.isfile(exe):
         log(f"[WorkBuddy] 未找到 {exe}")
         return "failed"
+    # WorkBuddy 5.14.2+ 启动时会剥离 remote-debugging-port 等调试开关
+    # （isOfficeDevToolsEnabled() 为假时走 stripBlockedDebugLaunchArgs），
+    # 命令行传参与单实例重启的调试参数都不再生效。开发模式下 isDevToolsEnabled()
+    # 为真：不剥离开关，且应用会读取 WORKBUDDY_REMOTE_DEBUGGING_PORT 自行开启 CDP。
+    wb_env = os.environ.copy()
+    wb_env["NODE_ENV"] = "development"
+    wb_env["WORKBUDDY_REMOTE_DEBUGGING_PORT"] = str(port)
     was_running = proc_running(img)
     try:
         if not was_running:
-            log("[WorkBuddy] 启动（--remote-debugging-port）...")
-            launch(exe, ["--remote-debugging-port=" + str(port)])
+            log("[WorkBuddy] 启动（CDP 调试端口）...")
+            launch(exe, env=wb_env)
             if not wait_port(port, 150):
                 log("[WorkBuddy] CDP 端口未就绪")
                 return "failed"
         elif not wait_port(port, 10):
-            # 已在运行但未开 CDP 端口（手动/自启动），单实例会忽略后续启动的调试参数，
-            # 必须杀掉后带端口重启才能控制。
+            # 已在运行但未开 CDP 端口（手动/自启动的普通实例），单实例会忽略后续启动，
+            # 必须杀掉后再以开发模式重启才能启用调试端口。
             log("[WorkBuddy] 已运行但 CDP 端口未开启，重启以启用调试端口")
             kill_proc(img)
             time.sleep(2)
-            launch(exe, ["--remote-debugging-port=" + str(port)])
+            launch(exe, env=wb_env)
             was_running = False
             if not wait_port(port, 150):
                 log("[WorkBuddy] CDP 端口未就绪")
@@ -740,330 +531,20 @@ def do_trae(force):
             time.sleep(1)
 
 
-def qoder_campaign_events():
-    """提取今日全部 Campaign 日志事件，返回 [(local_dt, kind, bool)]（按时间升序）。
-
-    kind 取值：'status'（通知状态已更新 hasClaimableCampaign）、'surface'（活动 Surface 已打开 claimable）、
-    'loaded'（活动 Surface 加载完成）。0.5.6 起领取成功信号 = 出现过 true 之后最终 hasClaimableCampaign 翻转为 false。
-    """
-    logs_dir = os.path.join(os.environ.get("APPDATA", ""), "com.qodercn.app.stable", "logs")
-    if not os.path.isdir(logs_dir):
-        return []
-    today_local = dt.date.today()
-    ts = r"\[(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2}(?:\.\d+)?)Z\]"
-    pats = {
-        "status": re.compile(ts + r".*通知状态已更新.*\"hasClaimableCampaign\":(true|false)"),
-        "surface": re.compile(ts + r".*活动 Surface 已打开.*\"claimable\":(true|false)"),
-        "loaded": re.compile(ts + r".*活动 Surface 加载完成.*\"result\":\"loaded\""),
-    }
-    events = []
-    for root, _dirs, files in os.walk(logs_dir):
-        for fn in files:
-            if fn != "main.log":
-                continue
-            p = os.path.join(root, fn)
-            try:
-                with open(p, "r", encoding="utf-8", errors="replace") as f:
-                    for line in f:
-                        for kind, pat in pats.items():
-                            m = pat.search(line)
-                            if not m:
-                                continue
-                            d = dt.datetime.strptime(m.group(1), "%Y-%m-%d").date()
-                            tstr = m.group(2)
-                            t = (dt.datetime.strptime(tstr, "%H:%M:%S.%f").time()
-                                 if "." in tstr else dt.datetime.strptime(tstr, "%H:%M:%S").time())
-                            local_dt = dt.datetime.combine(d, t) + dt.timedelta(hours=8)
-                            if local_dt.date() == today_local:
-                                val = True if kind == "loaded" else (m.group(3) == "true")
-                                events.append((local_dt, kind, val))
-                            break
-            except Exception:
-                continue
-    events.sort()
-    return events
-
-
-def qoder_campaign_status():
-    """读取今日 Qoder 领取状态：claimed / claimable / none / unknown。"""
-    events = [e for e in qoder_campaign_events() if e[1] in ("status", "surface")]
-    if not events:
-        return "none"
-    saw_true = any(v for _, _, v in events)
-    last_status = None
-    for _, kind, v in events:
-        if kind == "status":
-            last_status = v
-    if saw_true:
-        if last_status is False:
-            return "claimed"
-        return "claimable"
-    # 今日只有 false 记录：10:00 窗口已开却一直不可领取，视为已领取；
-    # 10:00 前则视为暂无（交由 hour<10 逻辑跳过）。
-    if dt.datetime.now().hour >= 10:
-        return "claimed"
-    return "none"
-
-
-def qoder_latest_surface():
-    """今日最近一次「活动 Surface 已打开」事件，返回 (local_dt, claimable_bool) 或 None。"""
-    evs = [e for e in qoder_campaign_events() if e[1] == "surface"]
-    return (evs[-1][0], evs[-1][2]) if evs else None
-
-
-def qoder_latest_loaded():
-    """今日最近一次「活动 Surface 加载完成」事件时间（local_dt），无则 None。"""
-    evs = [e for e in qoder_campaign_events() if e[1] == "loaded"]
-    return evs[-1][0] if evs else None
-
-
-def qoder_exe():
-    base = r"D:\Qoder\Qoder CN\.qoder-versions"
-    if not os.path.isdir(base):
-        return None
-    cands = []
-    for d in os.listdir(base):
-        p = os.path.join(base, d, "Qoder CN.exe")
-        if os.path.isfile(p):
-            cands.append((d, p))
-    if not cands:
-        return None
-    def key(pair):
-        nums = re.findall(r"\d+", pair[0])
-        return [int(n) for n in nums] or [0]
-    cands.sort(key=key)
-    return cands[-1][1]
-
-
-def _do_qoder(force):
-    key = "qoder"
-    img = "Qoder CN.exe"
-    st = load_state()
-    if not force and st.get(key) == today():
-        log("[Qoder CN] 今日已完成，跳过")
-        return "already"
-
-    status = qoder_campaign_status()
-    if not force and status == "claimed":
-        log("[Qoder CN] 日志显示今日已领取（claimable true→false / 全 false），跳过")
-        st[key] = today()
-        save_state(st)
-        return "already"
-
-    if not force and dt.datetime.now().hour < 10:
-        log("[Qoder CN] 未到 10:00 领取窗口，跳过（由每日 10:05 任务处理）")
-        return "skip"
-
-    win = find_main_window(img)
-    if win is None:
-        exe = qoder_exe()
-        if not exe:
-            log("[Qoder CN] 找不到主窗口且无法定位 exe")
-            return "failed"
-        log("[Qoder CN] 启动客户端...")
-        try:
-            launch(exe)
-        except Exception as e:
-            log(f"[Qoder CN] 启动失败: {e}")
-            return "failed"
-        if not wait_process(img, 45):
-            log("[Qoder CN] 客户端未启动")
-            return "failed"
-        # 冷启动可能要几十秒，且窗口可能先隐藏到托盘，轮询等待主窗口出现
-        end = time.time() + 90
-        while time.time() < end:
-            win = find_main_window(img)
-            if win is not None:
-                break
-            time.sleep(2)
-        if win is None:
-            log("[Qoder CN] 90 秒内未找到主窗口")
-            return "failed"
-
-    hwnd, rect = win
-
-    # 检测是否还有可领取的福利活动渠道：Qoder 启动后会写入「通知状态已更新
-    # (hasClaimableCampaign)」，以此为准；若无任何渠道则直接退出，取消后续点击操作。
-    if qoder_campaign_status() == "none":
-        log("[Qoder CN] 等待客户端上报福利活动渠道状态…")
-        end = time.time() + 60
-        while time.time() < end:
-            if qoder_campaign_status() != "none":
-                break
-            time.sleep(2)
-    status = qoder_campaign_status()
-    if status == "claimed":
-        log("[Qoder CN] 无福利活动渠道（hasClaimableCampaign=false），取消操作")
-        st[key] = today()
-        save_state(st)
-        return "already"
-    if status == "none":
-        log("[Qoder CN] 未获取到福利渠道信号，仍尝试打开权益中心")
-
-    # 打开权益中心 surface：冷启动/睡眠唤醒后 Qoder 主窗口可能先隐藏(0x0)再重建，
-    # 旧句柄会失效，因此等待期间要不断重新查找窗口；渲染完成后再点击。
-    end = time.time() + 120
-    while time.time() < end:
-        win2 = find_main_window(img)
-        if win2 is not None:
-            hwnd, rect = win2
-        force_foreground(hwnd)
-        if window_rendered(hwnd):
-            break
-        time.sleep(3)
-    if not window_rendered(hwnd):
-        log("[Qoder CN] 120 秒内窗口仍未渲染，仍继续尝试点击")
-
-    claimable = None
-    before_dt = None
-    for attempt in range(3):
-        if attempt > 0:
-            # 收掉可能残留的菜单/弹窗，再给 UI 一点渲染时间
-            user32.keybd_event(0x1B, 0, 0, 0)
-            user32.keybd_event(0x1B, 0, 0x2, 0)
-            time.sleep(4)
-        # 每次点击前重新获取窗口句柄，避免用到已失效的旧窗口
-        win2 = find_main_window(img)
-        if win2 is not None:
-            hwnd, rect = win2
-        force_foreground(hwnd)
-        # 1) 左下角账号/设置入口 -> 打开菜单
-        click_ratio(hwnd, 0.0999, 0.9777)
-        time.sleep(1.5)
-        # 2) 菜单内「权益中心」
-        before = qoder_latest_surface()
-        before_dt = before[0] if before else None
-        click_ratio(hwnd, 0.0475, 0.6315)
-        # 3) 等待 surface 真正打开并读取 claimable 状态（冷启动下较慢）
-        end = time.time() + 25
-        while time.time() < end:
-            latest = qoder_latest_surface()
-            if latest and (before_dt is None or latest[0] > before_dt):
-                claimable = latest[1]
-                break
-            time.sleep(1)
-        if claimable is not None:
-            break
-        log(f"[Qoder CN] 第 {attempt + 1} 次未打开权益中心 surface")
-
-    if claimable is False:
-        log("[Qoder CN] 权益中心显示今日已领取（claimable=false），跳过")
-        st[key] = today()
-        save_state(st)
-        return "already"
-
-    if claimable is None:
-        log("[Qoder CN] 多次尝试仍未打开权益中心 surface，仍尝试像素定位领取")
-
-    # 4) 等待 surface 真正加载完成（「已打开」只代表窗口创建，按钮可能尚未渲染完）
-    if qoder_latest_loaded() is None or (before_dt is not None and qoder_latest_loaded() <= before_dt):
-        end = time.time() + 10
-        while time.time() < end:
-            lt = qoder_latest_loaded()
-            if lt and (before_dt is None or lt > before_dt):
-                break
-            time.sleep(0.5)
-        time.sleep(0.8)  # 加载完成后稍缓冲，确保按钮可点
-
-    # 5) 定位黑色「领取」按钮：按实际抓取尺寸裁剪，找最上方的深色连通域；未渲染则重试
-    win2 = find_main_window(img)
-    if win2 is not None:
-        hwnd, rect = win2
-    clicked = False
-    blob = None
-    crop_x = crop_y = crop_w = crop_h = 0
-    for _ in range(4):
-        try:
-            ww, hh, buf = capture_window(hwnd)
-            if ww < 200 or hh < 200:
-                log(f"[Qoder CN] 窗口尺寸异常 {ww}x{hh}，等待后重试定位")
-                time.sleep(1.5)
-                continue
-            cx = int(ww * 0.6557)
-            cy = int(hh * 0.5672)
-            crop_x = max(0, cx - 400)
-            crop_y = max(0, cy - 150)
-            crop_w = min(800, ww - crop_x)
-            crop_h = min(300, hh - crop_y)
-            if crop_w < 10 or crop_h < 10:
-                continue
-            crop = bytearray(crop_w * crop_h * 4)
-            for yy in range(crop_h):
-                src = (crop_y + yy) * ww * 4
-                dst = yy * crop_w * 4
-                crop[dst:dst + crop_w * 4] = buf[src + crop_x * 4:src + (crop_x + crop_w) * 4]
-            blob = find_black_blob_center(crop_w, crop_h, crop, dark=70, min_area=2000)
-            if blob:
-                break
-        except Exception as e:
-            log(f"[Qoder CN] 截图定位失败: {e}")
-        time.sleep(1.5)
-    if blob:
-        r2 = RECT()
-        user32.GetWindowRect(hwnd, ctypes.byref(r2))
-        bx = crop_x + blob[0]
-        by = crop_y + blob[1]
-        click_abs(r2.left + bx, r2.top + by)
-        clicked = True
-        log(f"[Qoder CN] 定位到黑色按钮 @({bx},{by}) 并点击")
-    if not clicked:
-        click_ratio(hwnd, 0.6557, 0.5672)
-        log("[Qoder CN] 未定位到领取按钮，用固定比例点击")
-
-    # 6) 轮询日志确认 claimable true→false（领取成功）
-    end = time.time() + 20
-    while time.time() < end:
-        if qoder_campaign_status() == "claimed":
-            log("[Qoder CN] 领取成功（claimable true→false）")
-            st[key] = today()
-            save_state(st)
-            return "claimed"
-        time.sleep(1.5)
-
-    log("[Qoder CN] 20 秒内未确认到领取成功")
-    return "failed"
-
-
-def do_qoder(force):
-    """Qoder 签到包装：结束后清理进程不残留。
-
-    清理条件：脚本本次启动的客户端，或原本隐藏在托盘/最小化被脚本唤起的
-    （此时用户并未在可见窗口使用）。若用户已把 Qoder 前台打开，则不打扰。
-    """
-    img = "Qoder CN.exe"
-    was_running = proc_running(img)
-    was_visible = find_main_window(img) is not None
-    try:
-        return _do_qoder(force)
-    finally:
-        if not was_running or not was_visible:
-            kill_proc(img)
-            time.sleep(1)
-            if proc_running(img):
-                log("[Qoder CN] 进程仍在，重试清理")
-                kill_proc(img)
-                time.sleep(1)
-
-
 PLATFORMS = {
     "raccoon": do_raccoon,
     "workbuddy": do_workbuddy,
     "trae": do_trae,
-    "qoder": do_qoder,
 }
-
-# 已停用的平台：Qoder CN 每日签到已对免费用户关闭（hasClaimableCampaign 恒为 false），
-# 启动客户端也领不到福利，默认不再跑；仍可用 --only qoder 手动调试。
-DISABLED_PLATFORMS = {"qoder"}
 
 
 def main():
-    ap = argparse.ArgumentParser(description="四平台每日自动签到")
-    ap.add_argument("--only", help="只跑某个平台: raccoon/workbuddy/trae/qoder")
+    ap = argparse.ArgumentParser(description="三平台每日自动签到")
+    ap.add_argument("--only", help="只跑某个平台: raccoon/workbuddy/trae")
     ap.add_argument("--force", action="store_true", help="忽略今日已完成状态强制重跑")
     args = ap.parse_args()
 
-    names = [args.only] if args.only else [p for p in PLATFORMS if p not in DISABLED_PLATFORMS]
+    names = [args.only] if args.only else list(PLATFORMS)
     log("=" * 60)
     if not args.force and run_succeeded_today():
         log("今日已完整签到成功（状态/日志均有记录），不再重复运行")
